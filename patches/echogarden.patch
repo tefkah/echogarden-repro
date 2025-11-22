@@ -1,0 +1,26 @@
+diff --git a/dist/utilities/Logger.js b/dist/utilities/Logger.js
+index 8c1f6878e9cc134dcdba413a4b254eb7874f9a86..7be12015b3e463acd7d65c93b9a64cbabdc3eeb2 100644
+--- a/dist/utilities/Logger.js
++++ b/dist/utilities/Logger.js
+@@ -11,7 +11,7 @@ export class Logger {
+     }
+     async startAsync(title, yieldBeforeStart = true, titleColor = chalk.cyanBright) {
+         if (currentActiveLogger != null && currentActiveLogger != this) {
+-            return;
++            currentActiveLogger = null
+         }
+         this.end();
+         if (yieldBeforeStart) {
+diff --git a/dist/utilities/Timeline.js b/dist/utilities/Timeline.js
+index 36518b3e7bf0194f9aad6e43b608ee4065a96020..540a483f9e72830d9a0383a5602eb8c102bac94c 100644
+--- a/dist/utilities/Timeline.js
++++ b/dist/utilities/Timeline.js
+@@ -59,7 +59,7 @@ export async function wordTimelineToSegmentSentenceTimeline(wordTimelineWithOffs
+     const segmentSentenceRanges = segmentedWordSequence.segmentSentenceRanges;
+     const segmentTimeline = [];
+     let wordIndex = 0;
+-    let lastKnownTimestamp = wordTimelineWithOffsets?.[0].startTime ?? 0;
++    let lastKnownTimestamp = wordTimelineWithOffsets?.[0]?.startTime ?? 0;
+     let segmentText = '';
+     let sentenceTimeline = [];
+     for (const segmentSentenceRange of segmentSentenceRanges) {
