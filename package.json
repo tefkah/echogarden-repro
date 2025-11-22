@@ -14,7 +14,8 @@
   "packageManager": "pnpm@10.4.1",
   "dependencies": {
     "@esfx/async-semaphore": "^1.0.0",
-    "echogarden": "^2.10.1"
+    "echogarden": "^2.10.1",
+    "p-map": "^7.0.4"
   },
   "pnpm": {
     "onlyBuiltDependencies": [

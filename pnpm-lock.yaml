@@ -19,6 +19,9 @@ importers:
       echogarden:
         specifier: ^2.10.1
         version: 2.10.1(patch_hash=df9d1b24683903e9fc664d71bce57b97026349830133abba938bbe459f51a2f2)
+      p-map:
+        specifier: ^7.0.4
+        version: 7.0.4
     devDependencies:
       '@biomejs/biome':
         specifier: ^2.3.7
@@ -1053,6 +1056,10 @@ packages:
   p-locate@5.0.0:
     resolution: {integrity: sha512-LaNjtRWUBY++zB5nE/NwcaoMylSPk+S+ZHNB1TzdbMJMny6dynpAGt7X/tl/QYq3TIeE6nxHppbo2LGymrG5Pw==}
     engines: {node: '>=10'}
+
+  p-map@7.0.4:
+    resolution: {integrity: sha512-tkAQEw8ysMzmkhgw8k+1U/iPhWNhykKnSk4Rd5zLoPJCuJaGRPo6YposrZgaxHKzDHdDWWZvE/Sk7hsL2X/CpQ==}
+    engines: {node: '>=18'}
 
   parse-json@5.2.0:
     resolution: {integrity: sha512-ayCKvm/phCGxOkYRSCM82iDwct8/EonSEgCSxWxD7ve6jHggsFl4fZVQBPRNgQoKiuV/odhFrGzQXZwbifC8Rg==}
@@ -2818,6 +2825,8 @@ snapshots:
   p-locate@5.0.0:
     dependencies:
       p-limit: 3.1.0
+
+  p-map@7.0.4: {}
 
   parse-json@5.2.0:
     dependencies:

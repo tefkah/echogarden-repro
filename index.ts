@@ -1,17 +1,15 @@
-import { mkdir, readdir, writeFile } from "node:fs/promises";
-import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
-import { fileURLToPath } from "node:url";
-import { AsyncSemaphore } from "@esfx/async-semaphore";
 import {
 	type AlignmentEngine,
-	type RecognitionEngine,
 	type RecognitionOptions,
-	type RecognitionResult,
-	recognize,
+	setGlobalOption,
 } from "echogarden";
-
-type Transcription = Pick<RecognitionResult, "transcript" | "wordTimeline">;
+import {
+	transcribeBook,
+	transcribeBookPmap,
+	transcribeBookSemaphore,
+} from "./transcribe.ts";
+import { forceGarbageCollection, getMemoryUsage } from "./util.ts";
 
 interface EngineOption {
 	name: string;
@@ -23,9 +21,12 @@ interface AlignmentOption {
 	config: Partial<RecognitionOptions>;
 }
 
-interface FailureOption {
+interface ParallelOption {
 	name: string;
-	failOnIndex?: number;
+	config: {
+		concurrency: "semaphore" | "sequential" | "p-map";
+		numberOfTasks: number;
+	};
 }
 
 const engineOptions: EngineOption[] = [
@@ -73,161 +74,64 @@ const alignmentOptions: AlignmentOption[] = [
 	},
 ];
 
-const failureOptions: FailureOption[] = [
-	{ name: "no-fail", failOnIndex: undefined },
-	{ name: "fail-first", failOnIndex: 0 },
-	{ name: "fail-middle", failOnIndex: 3 },
+const parallelOptions: (Omit<ParallelOption, "config"> & {
+	config: Omit<ParallelOption["config"], "numberOfTasks">;
+})[] = [
+	{ name: "semaphore", config: { concurrency: "semaphore" } },
+	{ name: "sequential", config: { concurrency: "sequential" } },
+	{ name: "p-map", config: { concurrency: "p-map" } },
 ];
-
-const __dirname = fileURLToPath(new URL(".", import.meta.url));
-const outputDirectory = join(__dirname, "transcriptions");
-await mkdir(outputDirectory, { recursive: true });
-
-const getMemoryUsage = () => {
-	const usage = process.memoryUsage();
-	return {
-		rss: `${Math.round(usage.rss / 1024 / 1024)} MB`,
-		heapTotal: `${Math.round(usage.heapTotal / 1024 / 1024)} MB`,
-		heapUsed: `${Math.round(usage.heapUsed / 1024 / 1024)} MB`,
-		external: `${Math.round(usage.external / 1024 / 1024)} MB`,
-	};
-};
-
-const forceGarbageCollection = () => {
-	if (global.gc) {
-		console.log("\nbefore gc:", getMemoryUsage());
-		global.gc();
-		console.log("after gc:", getMemoryUsage());
-	} else {
-		console.log("garbage collection not available. run with --expose-gc flag");
-	}
-};
-
-const transcribeFile = async (
-	audioFilePath: string,
-	outputPath: string,
-	options: RecognitionOptions,
-	shouldFail = false,
-): Promise<Transcription | null> => {
-	if (shouldFail) {
-		throw new Error("simulated transcription failure");
-	}
-
-	const result = await recognize(audioFilePath, options);
-
-	const transcription: Transcription = {
-		transcript: result.transcript,
-		wordTimeline: result.wordTimeline,
-	};
-
-	await writeFile(outputPath, JSON.stringify(transcription, null, 2));
-
-	return transcription;
-};
-
-const transcribeBook = async (
-	recognitionOptions: RecognitionOptions,
-	failOnIndex?: number,
-): Promise<{ success: number; failed: number }> => {
-	const semaphore = new AsyncSemaphore(1);
-	const audioDirectory = join(__dirname, "audio");
-	const audioFiles = await readdir(audioDirectory);
-	const mp3Files = audioFiles.filter((f) => f.endsWith(".mp3")).sort();
-	const transcriptions: Transcription[] = [];
-
-	console.log(`\nfound ${mp3Files.length} audio files`);
-	console.log("memory before:", getMemoryUsage());
-
-	let successCount = 0;
-	let failedCount = 0;
-
-	await Promise.all(
-		mp3Files.map(async (audioFile, index) => {
-			await semaphore.wait();
-			try {
-				const audioPath = join(audioDirectory, audioFile);
-				const outputPath = join(
-					outputDirectory,
-					basename(audioFile, ".mp3") + ".json",
-				);
-
-				const shouldFail = failOnIndex === index;
-
-				try {
-					console.log(
-						`[${index + 1}/${mp3Files.length}] transcribing: ${audioFile}`,
-					);
-					const transcription = await transcribeFile(
-						audioPath,
-						outputPath,
-						recognitionOptions,
-						shouldFail,
-					);
-					if (transcription) {
-						transcriptions.push(transcription);
-					}
-					console.log(
-						`[${index + 1}/${mp3Files.length}] completed: ${audioFile}`,
-					);
-					console.log("memory:", getMemoryUsage());
-					successCount++;
-				} catch (error) {
-					console.error(
-						`[${index + 1}/${mp3Files.length}] failed: ${audioFile} - ${error instanceof Error ? error.message : String(error)}`,
-					);
-					console.log("memory:", getMemoryUsage());
-					failedCount++;
-
-					throw error;
-				}
-			} finally {
-				semaphore.release();
-			}
-		}),
-	);
-
-	console.log("memory after all:", getMemoryUsage());
-	console.log(`completed: ${successCount} success, ${failedCount} failed`);
-
-	return { success: successCount, failed: failedCount, transcriptions };
-};
 
 const parseConfig = (
 	input: string,
 ): {
 	engine: EngineOption;
 	alignment: AlignmentOption;
-	failure: FailureOption;
+	parallel: ParallelOption;
+	failureIndex: number;
 } | null => {
-	if (input.length !== 3) return null;
+	if (input.length !== 5) return null;
 
-	const char0 = input[0];
-	const char1 = input[1];
-	const char2 = input[2];
+	const [char0, char1, char2, char3, char4] = input.split("");
 
-	if (!char0 || !char1 || !char2) return null;
+	if (!char0 || !char1 || !char2 || !char3 || !char4) return null;
 
 	const engineIndex = Number.parseInt(char0, 10) - 1;
 	const alignmentIndex = Number.parseInt(char1, 10) - 1;
 	const failureIndex = Number.parseInt(char2, 10) - 1;
+	const parallelIndex = Number.parseInt(char3, 10) - 1;
+	const numberOfTasks = Number.parseInt(char4, 10);
 
 	if (
 		Number.isNaN(engineIndex) ||
 		Number.isNaN(alignmentIndex) ||
-		Number.isNaN(failureIndex)
+		Number.isNaN(failureIndex) ||
+		Number.isNaN(parallelIndex) ||
+		Number.isNaN(numberOfTasks)
 	) {
 		return null;
 	}
 
 	const engine = engineOptions[engineIndex];
 	const alignment = alignmentOptions[alignmentIndex];
-	const failure = failureOptions[failureIndex];
+	const parallel = parallelOptions[parallelIndex];
 
-	if (!engine || !alignment || !failure) {
+	if (!engine || !alignment || !parallel) {
 		return null;
 	}
 
-	return { engine, alignment, failure };
+	return {
+		engine,
+		alignment,
+		failureIndex,
+		parallel: {
+			name: parallel.name,
+			config: {
+				concurrency: parallel.config.concurrency,
+				numberOfTasks: numberOfTasks,
+			},
+		},
+	};
 };
 
 const displayMenu = () => {
@@ -240,13 +144,19 @@ const displayMenu = () => {
 	alignmentOptions.forEach((a, i) => {
 		console.log(`  ${i + 1}. ${a.name}`);
 	});
-	console.log("\nfailure:");
-	failureOptions.forEach((f, i) => {
-		console.log(`  ${i + 1}. ${f.name}`);
+	console.log("\nfail at n-th audio file (select 0 for no failure):");
+	console.log("\nparallelism mode:");
+	parallelOptions.forEach((p, i) => {
+		console.log(`  ${i + 1}. ${p.name}`);
 	});
+	console.log("\nnumber of simultaneous transcription tasks (1-10):");
 	console.log(
-		"\nenter 3 digits (engine, alignment, failure), e.g. '111' for default/default/no-fail",
+		"\n enter 5 digits (engine, alignment, failure, parallel, numberOfTasks), e.g. '11111' for default/default/no-fail/semaphore/1",
 	);
+	console.log(
+		"the sequence that most easily triggers the error is '11313' (default/default/fail-middle/semaphore/3).\nYou will see that the process will continue to run even after the failure.",
+	);
+
 	console.log("or enter a command:");
 	console.log("  gc - force garbage collection");
 	console.log("  mem - show memory usage");
@@ -289,7 +199,7 @@ const startInteractiveMode = async () => {
 			const config = parseConfig(command);
 			if (!config) {
 				console.log(
-					"invalid input. enter 3 digits (e.g. '111') or 'help' for options",
+					"invalid input. enter 5 digits (e.g. '11111') or 'help' for options",
 				);
 				prompt();
 				return;
@@ -298,7 +208,9 @@ const startInteractiveMode = async () => {
 			console.log(`\nrunning configuration:`);
 			console.log(`  engine: ${config.engine.name}`);
 			console.log(`  alignment: ${config.alignment.name}`);
-			console.log(`  failure: ${config.failure.name}`);
+			console.log(`  fail at: ${config.failureIndex}`);
+			console.log(`  parallel: ${config.parallel.name}`);
+			console.log(`  numberOfTasks: ${config.parallel.config.numberOfTasks}`);
 
 			const recognitionOptions: RecognitionOptions = {
 				...config.engine.config,
@@ -308,8 +220,31 @@ const startInteractiveMode = async () => {
 				},
 			};
 
+			setGlobalOption("logLevel", "warning");
 			try {
-				await transcribeBook(recognitionOptions, config.failure.failOnIndex);
+				switch (config.parallel.config.concurrency) {
+					case "semaphore":
+						await transcribeBookSemaphore(
+							recognitionOptions,
+							config.parallel.config.numberOfTasks,
+							config.failureIndex,
+						);
+						break;
+					case "sequential":
+						await transcribeBook(recognitionOptions, config.failureIndex);
+						break;
+					case "p-map":
+						await transcribeBookPmap(
+							recognitionOptions,
+							config.parallel.config.numberOfTasks,
+							config.failureIndex,
+						);
+						break;
+					default:
+						throw new Error(
+							`invalid concurrency mode: ${config.parallel.config.concurrency}`,
+						);
+				}
 			} catch (error) {
 				console.log(error);
 				console.error(
