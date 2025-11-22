@@ -133,6 +133,7 @@ const transcribeBook = async (
 	const audioDirectory = join(__dirname, "audio");
 	const audioFiles = await readdir(audioDirectory);
 	const mp3Files = audioFiles.filter((f) => f.endsWith(".mp3")).sort();
+	const transcriptions: Transcription[] = [];
 
 	console.log(`\nfound ${mp3Files.length} audio files`);
 	console.log("memory before:", getMemoryUsage());
@@ -140,48 +141,55 @@ const transcribeBook = async (
 	let successCount = 0;
 	let failedCount = 0;
 
-	for (let index = 0; index < mp3Files.length; index++) {
-		const audioFile = mp3Files[index];
-		if (!audioFile) continue;
+	await Promise.all(
+		mp3Files.map(async (audioFile, index) => {
+			await semaphore.wait();
+			try {
+				const audioPath = join(audioDirectory, audioFile);
+				const outputPath = join(
+					outputDirectory,
+					basename(audioFile, ".mp3") + ".json",
+				);
 
-		const audioPath = join(audioDirectory, audioFile);
-		const outputPath = join(
-			outputDirectory,
-			basename(audioFile, ".mp3") + ".json",
-		);
+				const shouldFail = failOnIndex === index;
 
-		const shouldFail = failOnIndex === index;
+				try {
+					console.log(
+						`[${index + 1}/${mp3Files.length}] transcribing: ${audioFile}`,
+					);
+					const transcription = await transcribeFile(
+						audioPath,
+						outputPath,
+						recognitionOptions,
+						shouldFail,
+					);
+					if (transcription) {
+						transcriptions.push(transcription);
+					}
+					console.log(
+						`[${index + 1}/${mp3Files.length}] completed: ${audioFile}`,
+					);
+					console.log("memory:", getMemoryUsage());
+					successCount++;
+				} catch (error) {
+					console.error(
+						`[${index + 1}/${mp3Files.length}] failed: ${audioFile} - ${error instanceof Error ? error.message : String(error)}`,
+					);
+					console.log("memory:", getMemoryUsage());
+					failedCount++;
 
-		try {
-			console.log(
-				`[${index + 1}/${mp3Files.length}] transcribing: ${audioFile}`,
-			);
-			await transcribeFile(
-				audioPath,
-				outputPath,
-				recognitionOptions,
-				shouldFail,
-			);
-			console.log(`[${index + 1}/${mp3Files.length}] completed: ${audioFile}`);
-			console.log("memory:", getMemoryUsage());
-			successCount++;
-		} catch (error) {
-			console.error(
-				`[${index + 1}/${mp3Files.length}] failed: ${audioFile} - ${error instanceof Error ? error.message : String(error)}`,
-			);
-			console.log("memory:", getMemoryUsage());
-			failedCount++;
-
-			if (!shouldFail) {
-				throw error;
+					throw error;
+				}
+			} finally {
+				semaphore.release();
 			}
-		}
-	}
+		}),
+	);
 
 	console.log("memory after all:", getMemoryUsage());
 	console.log(`completed: ${successCount} success, ${failedCount} failed`);
 
-	return { success: successCount, failed: failedCount };
+	return { success: successCount, failed: failedCount, transcriptions };
 };
 
 const parseConfig = (

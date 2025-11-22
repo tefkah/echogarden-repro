@@ -20,7 +20,10 @@
     "onlyBuiltDependencies": [
       "onnxruntime-node",
       "wtf_wikipedia"
-    ]
+    ],
+    "patchedDependencies": {
+      "echogarden": "patches/echogarden.patch"
+    }
   },
   "devDependencies": {
     "@biomejs/biome": "^2.3.7",
